@@ -1,5 +1,5 @@
 # Multi-stage build for efficient container size
-FROM node:26-alpine AS builder
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 ARG VERSION="unknown"
 ARG COMMIT_SHA="unknown"
@@ -14,7 +14,7 @@ COPY . .
 RUN npm run build
 RUN npm prune --omit=dev
 
-FROM node:26-alpine AS production
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS production
 
 RUN apk -U upgrade --no-cache
 
