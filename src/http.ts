@@ -6,11 +6,44 @@ import { logger } from './utils/logger.js';
 import { MAX_REQUEST_BODY_BYTES } from './input-limits.js';
 import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
 
+const MIN_S2S_SECRET_LENGTH = 32;
+const KNOWN_PLACEHOLDER_SECRETS = new Set([
+  'replace-with-a-real-secret',
+  'your-s2s-secret',
+  'your-secret',
+  'changeme',
+  'change-me',
+  'placeholder',
+  'secret',
+  'example',
+  'replace-me',
+  's2s-secret',
+]);
+
 export async function startHttpServer(): Promise<HttpServer> {
-  const S2S_SECRET = process.env.CONDUIT_S2S_SECRET || '';
+  const authMode = process.env.AUTH_MODE || 'env';
+  if (authMode !== 'env' && authMode !== 'gateway') {
+    throw new Error('Refusing to start HTTP transport: AUTH_MODE must be env or gateway, or left empty.');
+  }
+  const isGatewayMode = authMode === 'gateway';
+
+  const secret = (process.env.CONDUIT_S2S_SECRET ?? '').trim();
+  if (KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase())) {
+    throw new Error('Refusing to start HTTP transport: CONDUIT_S2S_SECRET is a known placeholder.');
+  }
+  if (secret && secret.length < MIN_S2S_SECRET_LENGTH) {
+    throw new Error(
+      `Refusing to start HTTP transport: CONDUIT_S2S_SECRET is shorter than ${MIN_S2S_SECRET_LENGTH} characters.`,
+    );
+  }
+  if (!secret) {
+    if (process.env.MCP_ALLOW_INSECURE_DEV !== '1') {
+      throw new Error('Refusing to start HTTP transport: CONDUIT_S2S_SECRET is empty.');
+    }
+    logger.warn('MCP_ALLOW_INSECURE_DEV=1: serving local HTTP without S2S on 127.0.0.1 only.');
+  }
   const port = parseInt(process.env.MCP_HTTP_PORT || '8080', 10);
-  const host = process.env.MCP_HTTP_HOST || '0.0.0.0';
-  const isGatewayMode = process.env.AUTH_MODE === 'gateway';
+  const host = secret ? process.env.MCP_HTTP_HOST || '0.0.0.0' : '127.0.0.1';
 
   const httpServer = createHttpServer(async (req, res) => {
     // Only the path is used, so parse against a fixed base rather than the
@@ -51,7 +84,7 @@ export async function startHttpServer(): Promise<HttpServer> {
       return;
     }
 
-    if (S2S_SECRET && !verifyS2sHeader(req.headers[S2S_HEADER] as string | undefined, S2S_SECRET)) {
+    if (secret && !verifyS2sHeader(req.headers[S2S_HEADER] as string | undefined, secret)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -61,7 +94,7 @@ export async function startHttpServer(): Promise<HttpServer> {
       return;
     }
 
-    // Body cap runs only after S2S passes so unauthenticated callers still get 401.
+    // Check S2S before enforcing the body cap so invalid signatures get 401.
     const contentLength = Number(req.headers['content-length']);
     if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
       res.writeHead(413, { 'Content-Type': 'application/json' });
