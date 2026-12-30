@@ -31,8 +31,7 @@ beforeAll(async () => {
   port = await getFreePort();
   process.env.MCP_HTTP_PORT = String(port);
   process.env.MCP_HTTP_HOST = '127.0.0.1';
-  process.env.MCP_ALLOW_INSECURE_DEV = '1';
-  delete process.env.CONDUIT_S2S_SECRET;
+  process.env.CONDUIT_S2S_SECRET = 'malformed-request-test-signing-key';
   delete process.env.AUTH_MODE;
   server = (await startHttpServer()) as Server;
 });

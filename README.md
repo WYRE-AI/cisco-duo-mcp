@@ -4,6 +4,28 @@ MCP server for [Cisco Duo](https://duo.com/)'s identity/MFA administration API -
 
 Duo has no machine-readable OpenAPI spec; every endpoint in this connector was manually verified against Duo's published docs ([Admin API](https://duo.com/docs/adminapi), [Auth API](https://duo.com/docs/authapi)) and cross-checked against Duo's own reference client, [`duo_client_python`](https://github.com/duosecurity/duo_client_python).
 
+## Deployment models
+
+### Behind Conduit (supported)
+
+Conduit runs cisco-duo-mcp as a container sidecar and calls it through the Conduit gateway. The gateway signs every `/mcp` request with `X-Gateway-S2S`, and the sidecar is provisioned with its own `CONDUIT_S2S_SECRET`. Behind Conduit, `CONDUIT_S2S_SECRET` is the per-vendor key Conduit issues, not a shared master secret. This is the supported production path.
+
+### Self-hosted Node container (supported, with S2S)
+
+Set `MCP_TRANSPORT=http` and `CONDUIT_S2S_SECRET`. Use `AUTH_MODE=env` for Duo credentials from the environment or `AUTH_MODE=gateway` for per-request credentials. Every `/mcp` request must carry a valid `X-Gateway-S2S` header signed with `CONDUIT_S2S_SECRET`. Missing or invalid signatures return 401. The HTTP server refuses to start when the secret is missing, is a known placeholder, or has fewer than 32 characters after trimming whitespace.
+
+For local development only, `MCP_ALLOW_INSECURE_DEV=1` allows an empty secret and forces the server to listen on `127.0.0.1`. A configured secret still requires signed requests.
+
+Use `GET /health` for a health check (no credentials required).
+
+### Self-hosted Cloudflare Worker
+
+Not supported. This repo does not ship a Cloudflare Workers entry.
+
+### Durable Objects
+
+This repo does not ship a Durable Object entry.
+
 ## Authentication
 
 Duo authenticates with a **signed-request scheme**, not OAuth2 and not a bearer token. This connector implements **Duo Auth Signature v5 (HMAC-SHA512)** - the current recommended method - not the legacy v2 (HMAC-SHA1) scheme.
@@ -32,13 +54,14 @@ In gateway mode the three fields arrive per-request via `X-Duo-Ikey` / `X-Duo-Sk
 | `DUO_SKEY` | Duo secret key (HMAC-SHA512 signing secret). |
 | `DUO_API_HOST` | This account's Duo API hostname. |
 | `MCP_TRANSPORT` | `stdio` (default) or `http`. |
-| `AUTH_MODE` | `env` (default, reads the vars above) or `gateway` (credentials arrive per-request via `X-Duo-Ikey`/`X-Duo-Skey`/`X-Duo-Api-Host` headers, injected by the Conduit gateway). |
-| `CONDUIT_S2S_SECRET` | When set, the HTTP transport requires a valid `X-Gateway-S2S` header (Conduit sidecar auth) on every `/mcp` request. |
+| `AUTH_MODE` | `env` (default, reads the vars above) or `gateway` (the Docker image default, credentials arrive per-request via `X-Duo-Ikey`/`X-Duo-Skey`/`X-Duo-Api-Host` headers, injected by the Conduit gateway). Unset or empty selects `env`. Other values prevent HTTP startup. |
+| `CONDUIT_S2S_SECRET` | Required HTTP signing key for `X-Gateway-S2S` on every `/mcp` request. Use at least 32 characters after trimming whitespace. Known placeholders are always rejected. |
+| `MCP_ALLOW_INSECURE_DEV` | Set to `1` only for local development without a signing key. With an empty key, HTTP binds only to `127.0.0.1` and skips signature checks. |
 | `LOG_LEVEL` | `debug` \| `info` (default) \| `warn` \| `error`. |
 
 ### Request limits
 
-- HTTP request bodies are capped at 256 KiB (262144 bytes). After the `X-Gateway-S2S` check passes, a `Content-Length` above the cap returns 413 with a JSON-RPC error; bodies without `Content-Length` are capped by the MCP SDK transport. Unauthenticated requests still get 401 first.
+- HTTP request bodies are capped at 256 KiB (262144 bytes). After the `X-Gateway-S2S` check passes, a `Content-Length` above the cap returns 413 with a JSON-RPC error; bodies without `Content-Length` are capped by the MCP SDK transport. Missing or invalid signatures return 401 first.
 - `tools/call` arguments are capped at 10,000 elements (every array item and object key at any depth). Larger inputs return an `isError` tool result and are never dispatched.
 
 These limits address CVE-2026-111768 / GHSA-46jr-4wx8-v453 (memory exhaustion during validation) and GHSA-f897-62hf-6gxq (no request body / batch cap).
@@ -121,9 +144,11 @@ npm run lint   # tsc --noEmit
 
 ## Docker
 
+Export the signing key as `CONDUIT_S2S_SECRET` before running this example. Configure the calling service with the same key.
+
 ```bash
 docker build -t cisco-duo-mcp .
-docker run -p 8080:8080 -e DUO_IKEY=... -e DUO_SKEY=... -e DUO_API_HOST=... cisco-duo-mcp
+docker run -p 8080:8080 -e CONDUIT_S2S_SECRET -e AUTH_MODE=env -e DUO_IKEY=... -e DUO_SKEY=... -e DUO_API_HOST=... cisco-duo-mcp
 ```
 
 ## Verifying the image
