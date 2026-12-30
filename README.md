@@ -64,7 +64,7 @@ In gateway mode the three fields arrive per-request via `X-Duo-Ikey` / `X-Duo-Sk
 - HTTP request bodies are capped at 256 KiB (262144 bytes). After the `X-Gateway-S2S` check passes, a `Content-Length` above the cap returns 413 with a JSON-RPC error; bodies without `Content-Length` are capped by the MCP SDK transport. Missing or invalid signatures return 401 first.
 - `tools/call` arguments are capped at 10,000 elements (every array item and object key at any depth). Larger inputs return an `isError` tool result and are never dispatched.
 
-These limits address CVE-2026-111768 / GHSA-46jr-4wx8-v453 (memory exhaustion during validation) and GHSA-f897-62hf-6gxq (no request body / batch cap).
+These limits bound memory use during request validation and cap request body and batch sizes.
 
 ## Tools
 
@@ -123,7 +123,7 @@ All 22 tools are read-only and classified `isAdmin: true` in Conduit's `VENDOR_T
 - `POST /auth/v2/preauth`, `POST /auth/v2/auth`, `POST /auth/v2/enroll`, `POST /auth/v2/enroll_status` - Auth API endpoints that trigger a real user-facing MFA transaction or create an identity.
 
 **Out of v1 scope** (not credential/provisioning, just not part of this connector's read surface - could be added later as a deliberate follow-up):
-- `GET /auth/v2/ping` - unauthenticated API liveness check, no admin-relevant data.
+- `GET /auth/v2/ping` - API liveness check (no credentials required), no admin-relevant data.
 - `GET /auth/v2/auth_status` - a poll for a live `/auth` transaction's status; no standalone utility without the excluded `/auth`/`/preauth` endpoints.
 - `GET /admin/v1/admins` - the Duo administrator roster (distinct from end-user accounts). Not part of the task's requested tool categories (user/phone/token/group listing+detail, logs, integration metadata, auth-status checks).
 - `GET /admin/v1/billing/*`, `GET /admin/v1/info/summary`, `GET /admin/v1/settings` - account summary/billing/settings reads.
